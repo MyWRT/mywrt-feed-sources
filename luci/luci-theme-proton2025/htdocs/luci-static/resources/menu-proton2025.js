@@ -223,11 +223,15 @@ return baseclass.extend({
     this.loadAndApplyThemeSettings();
 
     this.whenDomReady(() => this.maybeInitThemeSettings());
-    this.whenDomReady(() => this.initThemeModeToggle());
+    this.whenDomReady(() => {
+      this.initThemeModeToggle();
+      this.initPageWidthToggle();
+    });
 
     window.addEventListener("proton-settings-synced", () => {
       this.loadAndApplyThemeSettings();
       this.updateThemeModeToggle();
+      this.updatePageWidthToggle();
       this._themeSettingsInit = false;
       this.maybeInitThemeSettings();
     });
@@ -384,6 +388,83 @@ return baseclass.extend({
     button.title = label;
     button.setAttribute("aria-label", label);
     button.innerHTML = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[mode]}</svg>`;
+  },
+
+  // Header button that sets the Page Width setting to 100% and back. It edits
+  // the same proton-page-width value as the settings panel, so the two stay in
+  // step. The width it replaced is kept in proton-page-width-restore (local to
+  // this browser, not synced) and brought back on the next click. CSS hides the
+  // button where it would change nothing (side menu, viewports narrower than
+  // the fixed width).
+  initPageWidthToggle() {
+    if (document.getElementById("proton-width-toggle")) return;
+
+    const anchor =
+      document.getElementById("proton-mode-toggle") ||
+      document.getElementById("proton-search-container") ||
+      document.getElementById("indicators");
+    if (!anchor || !anchor.parentNode) return;
+
+    const button = document.createElement("button");
+    button.type = "button";
+    button.id = "proton-width-toggle";
+    button.className = "proton-width-toggle";
+    button.addEventListener("click", () => this.togglePageWidth());
+
+    anchor.parentNode.insertBefore(
+      button,
+      anchor.id === "indicators" ? anchor : anchor.nextSibling,
+    );
+    this.updatePageWidthToggle();
+  },
+
+  getPageWidth() {
+    return parseInt(localStorage.getItem("proton-page-width")) || 0;
+  },
+
+  isPageFull() {
+    return this.getPageWidth() >= 100;
+  },
+
+  togglePageWidth() {
+    let next = 100;
+
+    if (this.isPageFull()) {
+      const previous = parseInt(localStorage.getItem("proton-page-width-restore"));
+      next = previous >= 50 && previous < 100 ? previous : 0;
+    } else {
+      localStorage.setItem("proton-page-width-restore", this.getPageWidth());
+    }
+
+    localStorage.setItem("proton-page-width", next);
+    this.applyPageWidth(next);
+    this.updatePageWidthToggle();
+    // Keep an open settings panel (System page) in step.
+    if (typeof this.refreshPageWidthControls === "function")
+      this.refreshPageWidthControls();
+  },
+
+  updatePageWidthToggle() {
+    const button = document.getElementById("proton-width-toggle");
+    if (!button) return;
+
+    const full = this.isPageFull();
+    const width = this.getPageWidth();
+    const state = full
+      ? this.translateThemeText("Full width")
+      : width > 0
+        ? width + "%"
+        : this.translateThemeText("Fixed width");
+    const label = `${this.translateThemeText("Page Width")}: ${state}`;
+    const arrows = full
+      ? '<path d="M3 12h7M14 12h7M7 8l3 4-3 4M17 8l-3 4 3 4"></path>'
+      : '<path d="M3 12h18M7 8l-4 4 4 4M17 8l4 4-4 4"></path>';
+
+    button.dataset.full = full ? "true" : "false";
+    button.title = label;
+    button.setAttribute("aria-label", label);
+    button.setAttribute("aria-pressed", full ? "true" : "false");
+    button.innerHTML = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${arrows}</svg>`;
   },
 
   translateThemeText(key) {
@@ -646,11 +727,14 @@ return baseclass.extend({
       }
     } else {
       if (!menubarInner.contains(mainmenu)) {
-        const indicators =
+        // Original order is hostname, menu, search (+ header buttons),
+        // indicators. Placing the menu before #indicators put it after the
+        // search box and buttons, which then sat next to the hostname.
+        const anchor =
+          menubarInner.querySelector("#proton-search-container") ||
           menubarInner.querySelector("#indicators") ||
           menubar.querySelector("#indicators");
-        if (indicators)
-          indicators.insertAdjacentElement("beforebegin", mainmenu);
+        if (anchor) anchor.insertAdjacentElement("beforebegin", mainmenu);
         else menubarInner.appendChild(mainmenu);
       }
     }
@@ -825,6 +909,12 @@ return baseclass.extend({
     const mq = window.matchMedia("(max-width: 800px)");
     const onViewportChange = (isMobile) => {
       this.ensureMenuPlacement(isMobile);
+      // Both are only created below for a page that loads in mobile width;
+      // without this, narrowing the window left no hamburger until a reload.
+      if (isMobile) {
+        this.ensureMobileMenuIcon();
+        this.addMobileMenuCloseButton();
+      }
       this.applyMenuCollapsed(
         !isMobile && this.getMenuMode() === "side" && this.getMenuCollapsed(),
         false,
@@ -853,6 +943,8 @@ return baseclass.extend({
 
       if (node) this.renderTabMenu(node, url);
     }
+
+    this.renderBreadcrumbs(this._menuTree, L.env.dispatchpath);
 
     const navToggle = document.querySelector("#menubar .navigation");
     if (navToggle)
@@ -1098,6 +1190,97 @@ return baseclass.extend({
     return ul;
   },
 
+  renderBreadcrumbs(tree, pathSegments) {
+    try {
+      const maincontent = document.getElementById("maincontent");
+      if (!maincontent) return;
+
+      let nav = document.getElementById("proton-breadcrumbs");
+      if (!tree || !Array.isArray(pathSegments) || pathSegments.length < 2) {
+        if (nav) nav.remove();
+        return;
+      }
+
+      let node = tree.children && tree.children[pathSegments[0]];
+      if (!node) {
+        if (nav) nav.remove();
+        return;
+      }
+
+      const urlParts = [pathSegments[0]];
+      const crumbs = [];
+
+      for (let i = 1; i < pathSegments.length; i++) {
+        const seg = pathSegments[i];
+        node = node.children && node.children[seg];
+        if (!node) break;
+        urlParts.push(seg);
+        if (node.title) {
+          crumbs.push({
+            title: _(node.title),
+            url: L.url.apply(L, urlParts),
+            clickable: !!(
+              node.action &&
+              typeof node.action === "object" &&
+              node.satisfied !== false
+            ),
+          });
+        }
+      }
+
+      if (crumbs.length < 2) {
+        if (nav) nav.remove();
+        return;
+      }
+
+      if (!nav) {
+        nav = document.createElement("nav");
+        nav.id = "proton-breadcrumbs";
+        nav.className = "proton-breadcrumbs";
+        nav.setAttribute("aria-label", "Breadcrumb");
+        const tabmenu = document.getElementById("tabmenu");
+        maincontent.insertBefore(
+          nav,
+          tabmenu && tabmenu.parentNode === maincontent
+            ? tabmenu
+            : maincontent.firstChild,
+        );
+      }
+
+      const frag = document.createDocumentFragment();
+      crumbs.forEach((crumb, idx) => {
+        if (idx > 0) {
+          const sep = document.createElement("span");
+          sep.className = "proton-breadcrumb-sep";
+          sep.setAttribute("aria-hidden", "true");
+          sep.textContent = "›";
+          frag.appendChild(sep);
+        }
+
+        const isLast = idx === crumbs.length - 1;
+        if (!isLast && crumb.clickable && crumb.url) {
+          const a = document.createElement("a");
+          a.className = "proton-breadcrumb-link";
+          a.href = crumb.url;
+          a.textContent = crumb.title;
+          frag.appendChild(a);
+        } else {
+          const span = document.createElement("span");
+          span.className = isLast
+            ? "proton-breadcrumb-current"
+            : "proton-breadcrumb-label";
+          if (isLast) span.setAttribute("aria-current", "page");
+          span.textContent = crumb.title;
+          frag.appendChild(span);
+        }
+      });
+
+      nav.replaceChildren(frag);
+    } catch (e) {
+      console.warn("[Proton2025 menu] renderBreadcrumbs:", e);
+    }
+  },
+
   updateActiveMenu(pathSegments) {
     try {
       const L = window.L;
@@ -1155,6 +1338,8 @@ return baseclass.extend({
           if (node) this.renderTabMenu(node, url);
         }
       }
+
+      this.renderBreadcrumbs(this._menuTree, pathSegments);
     } catch (e) {
       console.warn("[Proton2025 menu] updateActiveMenu:", e);
     }
@@ -1636,14 +1821,28 @@ return baseclass.extend({
   },
 
   applyZoom(zoom) {
+    const root = document.documentElement;
+    const useFontZoom =
+      !(window.CSS && CSS.supports && CSS.supports("zoom", "1.1")) ||
+      (window.CSS && CSS.supports && CSS.supports("-moz-appearance", "none"));
+
     if (window.innerWidth < 800) {
-      document.documentElement.style.zoom = "";
-      document.documentElement.style.setProperty("--proton-zoom", 1);
+      root.style.zoom = "";
+      root.style.fontSize = "";
+      root.style.setProperty("--proton-zoom", 1);
       return;
     }
-    const scale = parseInt(zoom) / 100;
-    document.documentElement.style.zoom = scale;
-    document.documentElement.style.setProperty("--proton-zoom", scale);
+
+    const scale = (parseInt(zoom, 10) || 100) / 100;
+    if (useFontZoom) {
+      root.style.zoom = "";
+      root.style.setProperty("--proton-zoom", 1);
+      root.style.fontSize = scale === 1 ? "" : scale * 100 + "%";
+    } else {
+      root.style.fontSize = "";
+      root.style.zoom = scale;
+      root.style.setProperty("--proton-zoom", scale);
+    }
   },
 
   applyPageWidth(width) {
@@ -1651,24 +1850,38 @@ return baseclass.extend({
     if (window.innerWidth < 800) {
       document.documentElement.style.setProperty(
         "--proton-page-max-width",
-        "80%",
+        "100%",
         "important",
       );
       return;
     }
-    if (val >= 50 && val <= 100) {
-      document.documentElement.style.setProperty(
-        "--proton-page-max-width",
-        val + "%",
-        "important",
-      );
-    } else {
-      document.documentElement.style.setProperty(
-        "--proton-page-max-width",
-        "1200px",
-        "important",
-      );
-    }
+    const next = val >= 50 && val <= 100 ? val + "%" : "1200px";
+    const current = document.documentElement.style.getPropertyValue(
+      "--proton-page-max-width",
+    );
+    // Animate real changes only, not the first apply on load or a resize.
+    if (current && current !== next) this.animatePageWidth();
+    document.documentElement.style.setProperty(
+      "--proton-page-max-width",
+      next,
+      "important",
+    );
+  },
+
+  // The transition class is only present while the width is changing: a
+  // permanent max-width transition would make custom-pages.js measure
+  // mid-animation every time it clears and re-applies its inline max-width.
+  // Used by the slider and the header button alike.
+  animatePageWidth() {
+    const root = document.documentElement;
+    root.classList.add("proton-width-animating");
+
+    clearTimeout(this._pageWidthTimer);
+    this._pageWidthTimer = setTimeout(() => {
+      root.classList.remove("proton-width-animating");
+      // Let width-dependent code (table squeeze, charts, dropdowns) re-measure.
+      window.dispatchEvent(new Event("resize"));
+    }, 400);
   },
 
   applyAnimations(enabled) {

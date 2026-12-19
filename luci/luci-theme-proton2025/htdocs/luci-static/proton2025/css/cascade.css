@@ -607,7 +607,8 @@ a:active {
     position: relative;
 }
 
-.proton-mode-toggle {
+.proton-mode-toggle,
+.proton-width-toggle {
     flex: 0 0 auto;
     display: inline-flex;
     align-items: center;
@@ -625,14 +626,36 @@ a:active {
 }
 
 .proton-mode-toggle:hover,
-.proton-mode-toggle:focus-visible {
+.proton-mode-toggle:focus-visible,
+.proton-width-toggle:hover,
+.proton-width-toggle:focus-visible {
     color: var(--proton-text);
     background: var(--proton-accent-glow);
 }
 
-.proton-mode-toggle:focus-visible {
+.proton-mode-toggle:focus-visible,
+.proton-width-toggle:focus-visible {
     outline: 2px solid var(--proton-accent);
     outline-offset: 1px;
+}
+
+/* Page width toggle: the side menu already ignores the page width, and below
+   the fixed width plus both gutters (1200px + 2 x 20px) fixed and full width
+   look the same, so the button would do nothing. */
+html.proton-menu-side .proton-width-toggle {
+    display: none;
+}
+
+@media (max-width: 1240px) {
+    .proton-width-toggle {
+        display: none;
+    }
+}
+
+/* Set only while the page width animates (see animatePageWidth). */
+html.proton-width-animating #menubar-inner,
+html.proton-width-animating #maincontent {
+    transition: max-width 0.4s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 .proton-search-wrapper {
@@ -5356,8 +5379,8 @@ body.modal-overlay-active #modal_overlay {
 
     #mainmenu ul:not(.active)>li.selected:not(.proton-section-collapsed)>ul,
     #mainmenu li.active>ul {
-        max-height: 800px;
-        overflow-y: auto;
+        max-height: 2400px;
+        overflow-y: visible;
     }
 
     #maincontent {
@@ -6309,8 +6332,9 @@ body.modal-overlay-active #modal_overlay {
     }
 
     #mainmenu li>ul {
-        max-height: none;
-        overflow: visible;
+        max-height: calc((100vh - 84px) / var(--proton-zoom, 1));
+        overflow-y: auto;
+        overscroll-behavior: contain;
         position: absolute;
         left: 0;
         top: calc(100% + 6px);
@@ -6629,7 +6653,7 @@ body.modal-overlay-active #modal_overlay {
 
     html.proton-menu-side:not(.proton-menu-collapsed) #mainmenu ul:not(.active)>li.selected:not(.proton-section-collapsed)>ul,
     html.proton-menu-side:not(.proton-menu-collapsed) #mainmenu li.active>ul {
-        max-height: 1200px;
+        max-height: 2400px;
         transition: max-height 0.4s ease-in-out;
     }
 
@@ -6639,7 +6663,7 @@ body.modal-overlay-active #modal_overlay {
 
     html.proton-menu-side:not(.proton-menu-collapsed) #mainmenu ul:not(.active)>li.selected:not(.proton-section-collapsed):hover>ul,
     html.proton-menu-side:not(.proton-menu-collapsed) #mainmenu li.active:hover>ul {
-        max-height: 1200px;
+        max-height: 2400px;
     }
 
     html.proton-menu-side #mainmenu .mainmenu.l2 {
@@ -11482,5 +11506,52 @@ html body #maincontent #view .table .tr button[data-proton-system-action]::befor
     html body #maincontent #view .table .tr button[data-proton-system-action] {
         width: var(--proton-action-width, 44px) !important;
         height: 44px;
+    }
+}
+
+/* ============================================================================
+   Page Breadcrumbs
+   ============================================================================ */
+
+.proton-breadcrumbs {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 0 0 12px 0;
+    padding: 0 2px;
+    font-size: 0.8125rem;
+    line-height: 1.4;
+    color: var(--proton-fg-secondary, #8b949e);
+}
+
+.proton-breadcrumb-link {
+    color: var(--proton-fg-secondary, #8b949e);
+    text-decoration: none;
+    border-radius: 6px;
+    padding: 2px 6px;
+    margin: -2px -6px;
+    transition: color 0.15s ease, background-color 0.15s ease;
+}
+
+.proton-breadcrumb-link:hover {
+    color: var(--proton-accent, #5e9eff);
+    background-color: rgba(var(--proton-accent-rgb, 94, 158, 255), 0.1);
+}
+
+.proton-breadcrumb-sep {
+    opacity: 0.55;
+    user-select: none;
+}
+
+.proton-breadcrumb-current {
+    color: var(--proton-fg, #e6edf3);
+    font-weight: 500;
+}
+
+@media (max-width: 640px) {
+    .proton-breadcrumbs {
+        margin-bottom: 10px;
+        font-size: 0.78rem;
     }
 }
